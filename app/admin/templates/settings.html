@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}安全与备份 · 扶摇网关{% endblock %}
+{% block content %}
+<h1>审计安全 · 密钥轮换 · 备份恢复</h1>
+<p class="page-desc">敏感信息仅服务端持有。密钥轮换会先用新 Key 对四个上游执行 tools/list，全部通过才原子切换；失败保留旧 Key。</p>
+
+<div class="grid cols-2">
+  <div class="panel">
+    <h2>扶摇 API Key 轮换</h2>
+    <dl class="kv">
+      <dt>当前来源</dt><dd>{{ key_source }}</dd>
+      <dt>当前 Key</dt><dd class="mono">{{ key_masked or '未配置' }}</dd>
+    </dl>
+    <form id="rotate-form" style="margin-top:14px">
+      <label class="field"><span class="lbl">新 API Key（不回填，单次提交）</span>
+        <input type="password" name="new_api_key" autocomplete="off" required></label>
+      <label class="field"><span class="lbl">管理员口令复核（危险操作二次确认）</span>
+        <input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="btn danger" type="submit">验证并原子切换</button>
+    </form>
+    <p class="hint">若任一上游验证失败，将保留旧 Key，不影响现有连接。</p>
+  </div>
+
+  <div class="panel">
+    <h2>Google 授权账号（sub 白名单）</h2>
+    <p class="page-desc">以 Google sub 为唯一身份；邮箱仅用于显示，可变更，不作为凭据。用户首次用 Google 登录被拒后会自动出现在下方“待审批”列表。</p>
+    {% set pending_items = subjects | selectattr('pending') | list %}
+    {% if pending_items %}
+    <div class="callout warn" style="margin-bottom:12px">
+      <strong>{{ pending_items|length }} 个 Google 账号待审批</strong>：对方已完成 Google 授权但尚未获准使用，核对邮箱与 sub 后点击“批准”即实时生效。
+    </div>
+    {% endif %}
+    <div class="scroll-x" style="margin-bottom:12px"><table id="sub-table">
+      <thead><tr><th>Google sub</th><th>邮箱(仅显示)</th><th>状态</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for s in pending_items %}
+        <tr data-sub="{{ s.google_sub }}" class="row-pending">
+          <td class="mono">{{ s.google_sub }}</td>
+          <td>{{ s.display_email or '—' }}</td>
+          <td><span class="badge degraded">待审批</span></td>
+          <td><button class="btn sm act-sub" data-action="enable">批准</button></td>
+        </tr>
+      {% endfor %}
+      {% for s in subjects if not s.pending %}
+        <tr data-sub="{{ s.google_sub }}">
+          <td class="mono">{{ s.google_sub }}{% if s.source == 'env' %} <span class="hint">(env)</span>{% endif %}</td>
+          <td>{{ s.display_email or '—' }}</td>
+          <td>{% if s.enabled %}<span class="badge up">启用</span>{% else %}<span class="badge down">已停用</span>{% endif %}</td>
+          <td><button class="btn {{ 'warn' if s.enabled else '' }} sm act-sub" data-action="{{ 'disable' if s.enabled else 'enable' }}">{{ '停用' if s.enabled else '启用' }}</button></td>
+        </tr>
+      {% endfor %}
+      </tbody></table></div>
+    <div class="toolbar">
+      <div class="grow"><input id="new-sub" placeholder="新增 Google sub（非邮箱）"></div>
+      <button class="btn sm" id="add-sub">加入白名单</button>
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>SQLite 加密备份</h2>
+  <p class="page-desc">使用 SQLite online backup 生成一致性快照，Fernet 加密封存并校验 SHA-256。管理界面<strong>不提供一键覆盖现有数据库</strong>；生产恢复须停机走运维 SOP。</p>
+  <button class="btn" id="btn-backup">生成加密备份</button>
+  <div class="scroll-x" style="margin-top:12px"><table id="backup-table">
+    <thead><tr><th>备份ID</th><th>文件</th><th>SHA256</th><th>大小</th><th>完整性</th><th>创建者</th><th>时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for b in backups %}
+      <tr data-id="{{ b.id }}"><td class="mono">{{ b.id[:16] }}…</td><td>{{ b.filename }}</td>
+        <td class="mono hint">{{ (b.sha256 or '')[:16] }}…</td>
+        <td>{{ '%.1f'|format(b.size_bytes/1024) }} KB</td>
+        <td>{% if b.verified %}<span class="badge up">已验证</span>{% else %}<span class="badge degraded">未验证</span>{% endif %}</td>
+        <td>{{ b.created_by or '—' }}</td><td>{{ b.created_at }}</td>
+        <td class="btnrow">
+          <a class="btn ghost sm" href="/admin/api/backups/{{ b.id }}/download">下载密文</a>
+          <button class="btn warn sm act-backup-del">删除</button>
+        </td></tr>
+    {% endfor %}
+    </tbody></table></div>
+</div>
+
+<div class="panel">
+  <h2>非敏感运行参数</h2>
+  <p class="hint">当前 1.0.0 仅将以下值保存到数据库，不会自动应用；请修改私有环境文件并重启服务。审计保留天数暂无内置定时清理任务。</p>
+  <form id="settings-form" class="grid cols-3">
+    <label class="field"><span class="lbl">健康探测周期(秒)</span><input name="probe_interval_seconds" type="number" min="30" value="{{ nonsecret.get('probe_interval_seconds', 300) }}"></label>
+    <label class="field"><span class="lbl">上游全局并发</span><input name="upstream_max_concurrency" type="number" min="1" value="{{ nonsecret.get('upstream_max_concurrency', 4) }}"></label>
+    <label class="field"><span class="lbl">单工具并发</span><input name="upstream_per_tool_concurrency" type="number" min="1" value="{{ nonsecret.get('upstream_per_tool_concurrency', 2) }}"></label>
+    <label class="field"><span class="lbl">审计保留天数</span><input name="audit_retention_days" type="number" min="1" value="{{ retention }}"></label>
+    <div style="grid-column:1/-1"><button class="btn" type="submit">保存设置</button></div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='settings';
+$('#rotate-form').addEventListener('submit',async e=>{e.preventDefault();
+  const fd=new FormData(e.target);
+  if(!confirm2('确认轮换扶摇 API Key？将先对四个上游真实验证。'))return;
+  const {body}=await api('/api/credentials/rotate',{method:'POST',body:{new_api_key:fd.get('new_api_key'),password:fd.get('password')}});
+  if(body?.ok){toast('Key 已原子切换', 'ok', body.data.trace_id); setTimeout(()=>location.reload(),900);}
+  else toast(body?.error?.message||('轮换失败：'+JSON.stringify(body?.data?.failures||{})), 'err', body?.data?.trace_id);
+});
+$('#btn-backup').addEventListener('click',async()=>{
+  if(!confirm2('生成一份加密一致性备份？'))return;
+  const {body}=await api('/api/backups/create',{method:'POST'});
+  if(body?.ok){toast('备份已生成并通过完整性校验','ok',body.data.sha256);setTimeout(()=>location.reload(),900);}
+  else toast('备份失败','err');
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('.act-sub'); if(!b)return; const tr=b.closest('tr'); const sub=tr.dataset.sub;
+  const enabling=b.dataset.action==='enable';
+  const {body}=await api('/api/subjects',{method:'POST',body:{google_sub:sub,enabled:enabling}});
+  if(body?.ok){toast(enabling?'已批准，该账号的新请求立即放行':'停用后新请求立即 403，未过期令牌也实时校验','ok');setTimeout(()=>location.reload(),800);}
+});
+$('#add-sub').addEventListener('click',async()=>{
+  const sub=$('#new-sub').value.trim(); if(!sub){toast('sub 不能为空','err');return;}
+  const {body}=await api('/api/subjects',{method:'POST',body:{google_sub:sub,enabled:true}});
+  if(body?.ok)location.reload();
+});
+$('#settings-form').addEventListener('submit',async e=>{e.preventDefault();
+  const fd=new FormData(e.target); const o={};fd.forEach((v,k)=>o[k]=Number(v));
+  const {body}=await api('/api/settings',{method:'PUT',body:o});
+  if(body?.ok)toast('设置已保存','ok'); else toast('保存失败','err');
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('.act-backup-del'); if(!b)return;
+  const tr=b.closest('tr'); const id=tr.dataset.id;
+  if(!confirm2('删除该加密备份？仅删除快照文件与记录，不影响当前数据库。'))return;
+  const {body}=await api('/api/backups/'+id,{method:'DELETE'});
+  if(body?.ok){tr.remove();toast('备份已删除','ok',body.data?.trace_id);}
+  else toast('删除失败','err');
+});
+</script>
+{% endblock %}

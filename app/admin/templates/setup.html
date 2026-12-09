@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}首次初始化 · 扶摇网关{% endblock %}
+{% block content %}
+<div class="loginwrap" style="max-width:760px">
+  <h1>首次初始化向导</h1>
+  <p class="page-desc">
+    按顺序完成 7 步检查；任何一步未通过都不会对公网暴露 MCP。敏感信息仅保存在服务端，浏览器不回填。
+  </p>
+
+  <ul class="steps">
+    <li class="done">① 检测 TLS 证书与公网 URL（生产必须 HTTPS）</li>
+    <li class="done">② 四个扶摇 MCP 服务地址（固定官方域名，禁止任意域名）</li>
+    <li class="done">③ 粘贴扶摇 API Key（仅末四位展示）</li>
+    <li class="done">④ 对四个上游执行真实 tools/list</li>
+    <li class="done">⑤ Google Cloud Console 创建 Web OAuth 客户端并配置 ID / Secret</li>
+    <li class="done">⑥ 设置允许访问的 Google sub（也可发布后在“待审批”列表批准）</li>
+    <li class="done">⑦ 创建管理员并发布初始工具白名单</li>
+  </ul>
+
+  <div class="panel">
+    <h2>步骤 ⑤ / ⑥ · Google OAuth 配置要点</h2>
+    <ol class="steps">
+      <li>Cloud Console → APIs &amp; Services → OAuth consent screen：User type 选 <strong>External</strong>；Testing 状态须把使用者 Gmail 加入 Test users，正式使用点 Publish App。</li>
+      <li>Credentials → Create Credentials → OAuth client ID → <strong>Web application</strong>，Authorized redirect URIs 精确填 <code>https://&lt;PUBLIC_BASE_URL 域名&gt;/auth/callback</code>。</li>
+      <li>环境变量：<code>PUBLIC_BASE_URL</code>（https）、<code>GOOGLE_CLIENT_ID</code>、<code>GOOGLE_CLIENT_SECRET</code>、<code>GATEWAY_JWT_SIGNING_KEY</code>。</li>
+      <li>sub 白名单：预先经 <code>TRUSTED_GOOGLE_SUB</code> 配置；或先发布，让使用者完成一次 Google 登录（会被拒并落库），再到「安全与备份」页一键批准。</li>
+    </ol>
+  </div>
+
+  <div class="panel">
+    <div class="flex-between" style="margin-bottom:12px">
+      <h2 style="margin:0">步骤 ② / ④ · 四个固定上游</h2>
+      <button class="btn sm ghost" id="btn-verify">连通性 + tools/list 自检</button>
+    </div>
+    <div class="scroll-x">
+      <table id="upstream-table">
+        <thead><tr><th>服务</th><th>固定地址</th><th>检测</th><th>工具数</th><th>诊断提示</th></tr></thead>
+        <tbody>
+        {% for sid in services %}
+          <tr data-service="{{ sid }}">
+            <td><strong>{{ sid }}</strong></td>
+            <td class="mono">{{ official[sid] }}</td>
+            <td class="state">未检测</td>
+            <td class="count">—</td>
+            <td class="hint-cell"></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">本地开发使用 <code>ALLOW_MOCK_UPSTREAMS=1</code> 时，地址指向本机 mock，界面与真实链路一致。</p>
+  </div>
+
+  <div class="panel">
+    <h2>步骤 ⑦ · 创建管理员</h2>
+    <p class="page-desc">
+      密钥、Google OAuth、Google sub 通过受限环境文件配置（见 <code>deploy/env.sample</code>），
+      不在浏览器回填。此页面仅创建 Argon2id 管理员并完成发布。
+    </p>
+    {% if missing %}
+    <div class="error-box">
+      仍缺少关键配置（请先在服务器环境文件补齐后重启）：<br>
+      {% for m in missing %}<code>{{ m }}</code> {% endfor %}
+    </div>
+    {% endif %}
+    <form id="setup-form">
+      <label class="field">
+        <span class="lbl">管理员账号</span>
+        <input name="admin_name" value="admin" required>
+      </label>
+      <label class="field">
+        <span class="lbl">管理员口令（至少 10 位）</span>
+        <input type="password" name="admin_password" minlength="10" required autocomplete="new-password">
+      </label>
+      <button class="btn" type="submit">创建管理员并完成初始化</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.body.dataset.page = '';
+$('#btn-verify').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  for (const row of $$('#upstream-table tbody tr')) {
+    const sid = row.dataset.service;
+    row.querySelector('.state').innerHTML = '<span class="badge unknown">检测中</span>';
+    const { body } = await api(`/api/setup-probe/${sid}`, { method: 'POST' })
+      .catch(() => ({ body: null }));
+    // setup probe may require session after creation; show guidance otherwise
+    if (body && body.data) {
+      const d = body.data;
+      row.querySelector('.state').innerHTML = d.status === 'UP'
+        ? statusBadge('UP') : statusBadge('DOWN');
+      row.querySelector('.count').textContent = d.tool_count ?? '—';
+      row.querySelector('.hint-cell').textContent = d.hint || '';
+    } else {
+      row.querySelector('.state').innerHTML = statusBadge('UNKNOWN');
+    }
+  }
+  e.target.disabled = false;
+});
+$('#setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const { body, status } = await api('/api/setup', {
+    method: 'POST',
+    body: { admin_name: fd.get('admin_name'), admin_password: fd.get('admin_password') },
+  });
+  if (body?.ok) { toast('初始化完成，正在进入控制台…', 'ok'); setTimeout(() => location.href = '/admin', 800); }
+  else toast(body?.error?.message || '初始化失败', 'err');
+});
+</script>
+{% endblock %}

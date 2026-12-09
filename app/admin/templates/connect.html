@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}Gemini 接入 · 扶摇网关{% endblock %}
+{% block content %}
+<h1>连接 Gemini Custom Apps</h1>
+<p class="page-desc">两步接入：先在 Google Cloud Console 建 Web OAuth 客户端，再把 MCP URL 添加到 Gemini。所有扶摇凭据只保存在网关，Gemini 不持有 Key。</p>
+
+<div class="panel">
+  <h2>第一步 · Google Cloud Console 配置（仅首次）</h2>
+  <ol class="steps">
+    <li>打开 <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Cloud Console · OAuth 同意屏幕</a>，选择或新建一个项目。</li>
+    <li>User type 选择 <strong>External</strong>（Internal 仅限 Workspace 组织内部，Gemini 个人账号无法使用），填写应用名称、用户支持邮箱与开发者邮箱。</li>
+    <li>Scopes 包含 <code>openid</code> 与 <code>https://www.googleapis.com/auth/userinfo.email</code>（网关登录时申请，用于识别 Google sub 与显示邮箱）。</li>
+    <li>发布状态若保持 <strong>Testing</strong>：必须在 Test users 中逐个添加使用者的 Gmail（上限 100，且授权约 7 天后过期需重新同意）；正式使用点 <strong>Publish App</strong> 转为生产状态。</li>
+    <li>进入 <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Credentials → Create Credentials → OAuth client ID</a>，Application type 选择 <strong>Web application</strong>。</li>
+    <li>在 <strong>Authorized redirect URIs</strong> 中精确加入（结尾无斜杠）：
+      <div class="toolbar" style="margin:8px 0">
+        <div class="grow"><input class="mono" readonly value="{{ callback_url or 'https://&lt;你的域名&gt;/auth/callback（需先配置 PUBLIC_BASE_URL）' }}"></div>
+        <button class="btn ghost sm copy-inline" data-target="{{ callback_url or '' }}">复制</button>
+      </div>
+    </li>
+    <li>创建后把 Client ID / Client Secret 配置到网关的 <code>GOOGLE_CLIENT_ID</code>、<code>GOOGLE_CLIENT_SECRET</code>（同时需要 <code>PUBLIC_BASE_URL</code> 为 HTTPS、<code>GATEWAY_JWT_SIGNING_KEY</code>），重启网关。</li>
+  </ol>
+  {% if not oauth_configured %}
+  <div class="callout warn" style="margin-top:10px">
+    当前网关未集齐 OAuth 配置（HTTPS PUBLIC_BASE_URL / GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GATEWAY_JWT_SIGNING_KEY），下方就绪检查会显示 SKIP/FAIL。
+  </div>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>OAuth 接入就绪自检</h2>
+  <p class="page-desc">实时探测网关暴露给 Gemini 的授权协议端点（与诊断页同源）。任一项 FAIL 时 Gemini 添加 Custom App 会失败。</p>
+  <div class="scroll-x"><table id="oauth-checks">
+    <thead><tr><th>检查项</th><th>结果</th><th>详情</th></tr></thead>
+    <tbody><tr><td colspan="3" class="hint">检查中…</td></tr></tbody>
+  </table></div>
+  <p class="hint">完整八项诊断见 <a href="/admin/diagnostics">诊断页</a>。</p>
+</div>
+
+<div class="panel">
+  <h2>第二步 · 在 Gemini 网页端添加 Custom App</h2>
+  <div class="toolbar">
+    <div class="grow"><input id="mcp-url" class="mono" readonly value="{{ mcp_url }}"></div>
+    <button class="btn" id="copy-url">复制 MCP URL</button>
+  </div>
+  <ol class="steps">
+    <li>用 Chrome 打开 <a href="https://gemini.google.com" target="_blank" rel="noopener">gemini.google.com</a> 并登录<strong>个人 Google 账号</strong>（Workspace 不支持）。</li>
+    <li>左下角 Menu（☰）→ <strong>Settings</strong> → <strong>Connected Apps</strong> → <strong>Custom apps</strong> → <strong>Add a custom app</strong>。</li>
+    <li>粘贴上方 MCP URL，点 Next。本网关支持 <strong>DCR 动态客户端注册 + PKCE</strong>，Gemini 会自动发现端点并注册；<strong>Advanced features 里的 Client ID / Client Secret 保持留空</strong>。</li>
+    <li>在 Google 授权页完成登录与同意（Testing 状态会提示 “Google hasn't verified this app”，点 Advanced → Go to … 继续）。</li>
+    <li>授权后回到 Gemini，在对话框输入 <code>@应用名</code> 即可调用。</li>
+  </ol>
+  <p class="hint">只有当 Gemini 明确提示服务器不支持 Dynamic Client Registration、要求手工填写凭据时，才需要使用下方的<strong>手工凭据</strong>面板；正常情况下无需操作。</p>
+</div>
+
+<div class="panel">
+  <h2>兜底 · 手工凭据（Advanced features，仅 DCR 失败时）</h2>
+  <p class="page-desc">Gemini 展开 “Advanced features → Show more” 后会显示客户端 ID / 密钥输入框，并给出一个<strong>需要你复制的重定向 URL</strong>（Gemini 作为 OAuth 客户端的回调地址）。流程：复制该 URL → 在下方注册 → 把得到的 Client ID 粘回 Gemini。</p>
+  <ol class="steps">
+    <li>在 Gemini 对话框展开 <strong>Advanced features → Show more</strong>，复制其展示的重定向 URL（形如 <code>https://gemini.google.com/...</code> 的 https 完整地址，原样复制）。</li>
+    <li>粘贴到下方输入框并注册；网关会创建一个<strong>公共 Web 客户端</strong>（OAuth 2.1：浏览器端无法保管密钥，<code>token_endpoint_auth_method=none</code>，仍强制 PKCE S256）。</li>
+    <li>把生成的 <strong>Client ID</strong> 粘回 Gemini 的 Client ID 框；<strong>Client Secret 留空</strong>（本网关不签发密钥），再点 Next 完成授权。</li>
+  </ol>
+  <div class="toolbar">
+    <input id="mc-name" placeholder="备注名（如 gemini-web-张三）" style="max-width:240px">
+    <div class="grow"><input id="mc-redirect" class="mono" placeholder="粘贴 Gemini 显示的重定向 URL（https 开头，非 localhost）"></div>
+    <button class="btn" id="mc-create">注册客户端</button>
+  </div>
+  <div class="scroll-x" style="margin-top:12px"><table id="mc-table">
+    <thead><tr><th>状态</th><th>Client ID（粘回 Gemini）</th><th>重定向 URL</th><th>备注</th><th>创建时间</th><th>操作</th></tr></thead>
+    <tbody><tr><td colspan="6" class="hint">加载中…</td></tr></tbody>
+  </table></div>
+</div>
+
+<div class="panel">
+  <div class="callout warn" style="margin:10px 0">
+    <strong>sub 白名单冷启动：</strong>若该 Google 账号尚未授权，第一次调用会被网关拒绝（AUTH_SUBJECT_DENIED），其 sub 与邮箱会自动出现在
+    <a href="/admin/settings">安全与备份 → Google 授权账号</a> 的“待审批”列表；管理员点“批准”后，用户<strong>无需重新添加</strong>，重试 @应用名 即可。
+  </div>
+  <p class="hint">官方前置条件（Google 产品侧限制，网关无法绕过）：年满 18 岁、个人 Google 账号、美国地区、Gemini 语言为英语、Keep Activity 已开启；Custom App 仅能在 gemini.google.com 网页端添加，添加后 Android 端同账号自动可用。</p>
+  <p class="hint">Mac 原生客户端：Google 官方仅明确网页端与 Android 支持 Custom Apps，<strong>Mac 原生 App 能力未获官方确认</strong>（条件性验证项 T-021），如入口不可用请改用网页端。</p>
+  <p class="hint">断开连接：Gemini Settings → Connected Apps 中点 Disconnect，或访问 <a href="https://myaccount.google.com/linkedapps" target="_blank" rel="noopener">myaccount.google.com/linkedapps</a> 解除第三方授权。</p>
+</div>
+
+<div class="panel">
+  <h2>推荐演示提示词（只调用已批准工具）</h2>
+  <p class="page-desc">建议“先用 meta 消歧标的，再查具体行情”，并在回答中注明来源与数据日期。</p>
+  <div class="grid cols-2">
+    {% set prompts = [
+      "请先通过标的检索确认「贵州茅台」的标准代码，再查询它的最新行情快照，并注明行情日期、时区与数据来源；如果接口没有返回时间字段，请明确说明未知。",
+      "查询贵州茅台最近三个月的日K线（前复权），先消歧代码再调用历史行情；保留每个时间戳，不要把今天日期当作行情日期。",
+      "确认「白酒概念」板块后列出其成分股，不要推测不属于该板块的公司。",
+      "先检索某只基金的标准代码，再查询它的基金基本资料和最新净值，并提示净值披露可能滞后一个交易日。"
+    ] %}
+    {% for p in prompts %}
+      <div class="card"><p>{{ p }}</p><button class="btn ghost sm copy-prompt" data-text="{{ p }}">复制话术</button></div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="panel">
+  <h2>合规与数据时点约束</h2>
+  <ul class="hint" style="padding-left:18px;line-height:1.9">
+    <li>网关仅提供只读金融查询，不提供自动交易、投资建议或下单入口。</li>
+    <li>工具不可用或无数据时必须直说，不得凭记忆估算或虚构行情。</li>
+    <li>区分「数据时间」与「查询时间」：休市/盘后按上游返回的真实业务时间表达。</li>
+    <li>数据来源为「同花顺扶摇金融数据 API」，每次调用可凭 trace_id 在审计日志追溯。</li>
+  </ul>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='connect';
+$('#copy-url').addEventListener('click',e=>copyText($('#mcp-url').value,e.target));
+document.addEventListener('click',e=>{
+  if(e.target.classList.contains('copy-prompt')){
+    copyText(e.target.dataset.text,e.target); toast('已复制提示词','ok');
+  }
+  const cb=e.target.closest('.copy-inline');
+  if(cb&&cb.dataset.target){copyText(cb.dataset.target,cb);}
+});
+(async()=>{
+  const labels={
+    tls_certificate:'HTTPS 证书有效',
+    oauth_metadata:'RFC 8414 AS 元数据',
+    protected_resource:'RFC 9728 受保护资源元数据',
+    dcr_registration:'DCR 动态客户端注册',
+    authorize_pkce_callback:'Authorize + PKCE(S256)',
+    mcp_401_gate:'MCP 401 授权挑战'
+  };
+  const order=Object.keys(labels);
+  const tb=$('#oauth-checks tbody');
+  try{
+    const {body}=await api('/api/diagnostics');
+    const checks=(body?.data?.checks||[]).filter(c=>order.includes(c.check));
+    checks.sort((a,b)=>order.indexOf(a.check)-order.indexOf(b.check));
+    tb.innerHTML=checks.map(c=>{
+      const cls=c.result==='PASS'?'up':(c.result==='SKIP'?'unknown':'down');
+      let detail=c.detail;
+      if(detail&&typeof detail==='object')detail=Object.entries(detail).map(([k,v])=>k+'='+v).join(' ');
+      return '<tr><td>'+labels[c.check]+'</td><td><span class="badge '+cls+'">'+c.result+'</span></td>'+
+        '<td class="hint mono" style="white-space:normal">'+(detail===undefined?'':String(detail).replace(/[<>&]/g,''))+'</td></tr>';
+    }).join('')||'<tr><td colspan="3" class="hint">无 OAuth 检查结果</td></tr>';
+  }catch(err){
+    tb.innerHTML='<tr><td colspan="3" class="hint">自检请求失败，请打开<a href="/admin/diagnostics">诊断页</a>查看。</td></tr>';
+  }
+})();
+
+// ---- manually provisioned OAuth clients (non-DCR fallback) ----------------
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function loadManualClients(){
+  const tb=$('#mc-table tbody');
+  try{
+    const {body}=await api('/api/oauth-clients');
+    const items=body?.data?.items||[];
+    tb.innerHTML=items.length?items.map(c=>{
+      const badge=c.active?'<span class="badge up">有效</span>':'<span class="badge down">已吊销</span>';
+      const act=c.active?'<button class="btn warn sm mc-revoke" data-id="'+esc(c.client_id)+'">吊销</button>':'';
+      const copy='<button class="btn ghost sm copy-inline" data-target="'+esc(c.client_id)+'">复制</button>';
+      return '<tr><td>'+badge+'</td><td class="mono" style="white-space:normal">'+esc(c.client_id)+' '+copy+'</td>'+
+        '<td class="mono" style="white-space:normal">'+esc(c.redirect_uri)+'</td><td>'+esc(c.client_name)+'</td>'+
+        '<td class="hint">'+esc((c.created_at||'').replace('T',' ').slice(0,19))+'</td><td>'+act+'</td></tr>';
+    }).join(''):'<tr><td colspan="6" class="hint">暂无手工客户端（DCR 正常时无需创建）。</td></tr>';
+  }catch(err){
+    tb.innerHTML='<tr><td colspan="6" class="hint">加载失败</td></tr>';
+  }
+}
+$('#mc-create').addEventListener('click',async()=>{
+  const redirect=$('#mc-redirect').value.trim(), name=$('#mc-name').value.trim();
+  if(!redirect){toast('请先粘贴 Gemini 显示的重定向 URL','err');return;}
+  const {body}=await api('/api/oauth-clients',{method:'POST',body:{client_name:name,redirect_uri:redirect}});
+  if(body?.ok){
+    toast('客户端已创建：把 Client ID 粘回 Gemini，Secret 留空','ok');
+    $('#mc-redirect').value=''; $('#mc-name').value='';
+    await loadManualClients();
+  }else{
+    toast(body?.error?.message||'创建失败','err');
+  }
+});
+document.addEventListener('click',async e=>{
+  const b=e.target.closest('.mc-revoke'); if(!b)return;
+  const {body}=await api('/api/oauth-clients/revoke',{method:'POST',body:{client_id:b.dataset.id}});
+  if(body?.ok){toast('已吊销，该 Client ID 立即失效','ok');await loadManualClients();}
+});
+loadManualClients();
+</script>
+{% endblock %}

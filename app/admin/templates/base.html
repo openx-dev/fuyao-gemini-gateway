@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}扶摇 Gemini 网关{% endblock %}</title>
+<link rel="stylesheet" href="/admin/static/app.css">
+<meta name="csrf-token" content="{{ csrf or '' }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">扶摇</span>
+    <span class="subtitle">Gemini MCP 金融数据网关</span>
+  </div>
+  {% if login_name %}
+  <nav class="mainnav">
+    <a href="/admin" data-nav="dashboard">运行总览</a>
+    <a href="/admin/upstreams" data-nav="upstreams">上游连接</a>
+    <a href="/admin/tools" data-nav="tools">工具治理</a>
+    <a href="/admin/diagnostics" data-nav="diagnostics">连接诊断</a>
+    <a href="/admin/audit" data-nav="audit">审计日志</a>
+    <a href="/admin/connect" data-nav="connect">Gemini 接入</a>
+    <a href="/admin/settings" data-nav="settings">安全与备份</a>
+  </nav>
+  <div class="userbox">
+    <span class="user">{{ login_name }}</span>
+    <a class="btn ghost sm" href="/admin/logout">退出</a>
+  </div>
+  {% endif %}
+</header>
+<main class="container">
+  {% block content %}{% endblock %}
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="/admin/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

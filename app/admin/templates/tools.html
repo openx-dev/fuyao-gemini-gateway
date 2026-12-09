@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}工具治理 · 扶摇网关{% endblock %}
+{% block content %}
+<h1>工具白名单与只读治理</h1>
+<p class="page-desc">
+  所有暴露给 Gemini 的工具必须在此批准；新增工具默认禁用，schema 变化自动冻结。公开名固定带服务前缀以避免同名冲突。
+</p>
+
+<div class="panel">
+  <div class="toolbar">
+    <div class="grow"><input id="q" placeholder="搜索工具名 / 公开名…"></div>
+    <select id="service"><option value="">全部服务</option>{% for s in services %}<option value="{{s}}">{{s}}</option>{% endfor %}</select>
+    <select id="state">
+      <option value="">全部状态</option>
+      <option value="pending">待审核 / 已冻结</option>
+      <option value="approved">已批准</option>
+    </select>
+    <select id="risk">
+      <option value="">全部风险</option>
+      <option value="READ_ONLY">只读</option>
+      <option value="REVIEW">待评估</option>
+      <option value="DENIED">拒绝</option>
+    </select>
+    <button class="btn ghost sm" id="btn-search">筛选</button>
+    <a class="btn ghost sm" href="#" id="btn-versions">策略版本</a>
+  </div>
+  <div class="scroll-x"><table id="tool-table">
+    <thead><tr><th>服务</th><th>工具 / 公开名</th><th>风险</th><th>生命周期</th><th>schema</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <div class="pager">
+    <span id="total"></span>
+    <select id="page-size"><option>20</option><option>50</option><option>100</option></select>
+    <button class="btn ghost sm" id="prev">上一页</button>
+    <span id="page"></span>
+    <button class="btn ghost sm" id="next">下一页</button>
+  </div>
+</div>
+
+<div class="panel" id="versions-panel" hidden>
+  <div class="flex-between"><h2>策略版本（不可变快照）</h2><button class="btn ghost sm" id="close-versions">关闭</button></div>
+  <div class="scroll-x"><table id="ver-table"><thead><tr><th>#</th><th>SHA256</th><th>创建者</th><th>时间</th><th>操作</th></tr></thead><tbody></tbody></table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='tools';
+let page=1;
+function riskTag(r){ const m={READ_ONLY:'readonly',REVIEW:'review',DENIED:'frozen'}; return `<span class="tag ${m[r]||''}">${r}</span>`; }
+async function load() {
+  const ps=new URLSearchParams({page, page_size:$('#page-size').value, service:$('#service').value, state:$('#state').value, risk:$('#risk').value, q:$('#q').value});
+  const { body } = await api('/api/catalog?'+ps.toString());
+  if(!body?.ok) return; const d=body.data;
+  $('#total').textContent=`共 ${d.total} 条`; $('#page').textContent=`第 ${d.page} 页`;
+  $('#tool-table tbody').innerHTML = d.items.map(t => {
+    const approved = t.approved===1 && t.schema_current===1;
+    const frozen = t.frozen===1;
+    const stateHtml = approved ? '<span class="badge up"><span class="dot"></span>已批准</span>'
+      : frozen ? '<span class="badge down">schema 变更·冻结</span>'
+      : '<span class="badge unknown">待审核</span>';
+    return `<tr data-id="${t.tool_id}" data-name="${escapeHtml(t.public_name)}">
+      <td>${t.upstream_id}</td>
+      <td><strong>${escapeHtml(t.original_name)}</strong>
+        <div class="hint mono copy" title="点击复制" onclick="copyText('${t.public_name}',this)">${escapeHtml(t.public_name)}</div>
+        <div class="hint">${escapeHtml((t.description||'').slice(0,80))}</div></td>
+      <td>${riskTag(t.risk_level)}</td>
+      <td><span class="tag">${t.lifecycle_state}</span></td>
+      <td class="mono hint">${(t.input_schema_sha256||'').slice(0,12)}…</td>
+      <td>${stateHtml}${frozen?'<div class="hint">'+escapeHtml(t.reason||'')+'</div>':''}</td>
+      <td class="btnrow">
+        ${approved
+          ? '<button class="btn warn sm act-disable">停用</button>'
+          : '<button class="btn sm act-approve">批准启用</button>'}
+      </td></tr>`;
+  }).join('') || '<tr><td colspan="7" class="muted">没有匹配的工具。请先在「上游连接」刷新目录。</td></tr>';
+}
+document.addEventListener('click', async (e)=>{
+  const b=e.target.closest('button'); if(!b) return;
+  const row=b.closest('tr');
+  if(b.classList.contains('act-approve')){
+    const reason=prompt('批准该只读工具开放给 Gemini？请填写审批理由：','已确认为只读金融查询工具，准予 Gemini 调用');
+    if(!reason) return;
+    const {body}=await api(`/api/policies/tools/${row.dataset.id}`,{method:'PUT',body:{enabled:true,reason}});
+    if(body?.ok){toast('已批准并生成新版本', 'ok', body.data.trace_id); load();} else toast(body?.error?.message||'失败','err');
+  }
+  if(b.classList.contains('act-disable')){
+    if(!confirm2('确认停用该工具？停用后 Gemini 将无法再调用。'))return;
+    const {body}=await api(`/api/policies/tools/${row.dataset.id}`,{method:'PUT',body:{enabled:false,reason:'管理员手动停用'}});
+    if(body?.ok){toast('已停用', 'ok', body.data.trace_id); load();} else toast('失败','err');
+  }
+});
+$('#btn-search').onclick=()=>{page=1;load();};
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){page=1;load();}});
+$('#page-size').onchange=()=>{page=1;load();};
+$('#prev').onclick=()=>{if(page>1){page--;load();}};
+$('#next').onclick=()=>{page++;load();};
+$('#btn-versions').onclick=async(e)=>{e.preventDefault();$('#versions-panel').hidden=false;
+  const {body}=await api('/api/policies/versions');
+  $('#ver-table tbody').innerHTML=(body?.data.items||[]).map(v=>`<tr>
+    <td>#${v.revision_no}</td><td class="mono">${(v.policy_sha256||'').slice(0,18)}…</td>
+    <td>${escapeHtml(v.created_by)}</td><td>${fmtTime(v.created_at)}</td>
+    <td><button class="btn warn sm act-rollback" data-rev="${v.revision_no}">回滚到此版本</button></td></tr>`).join('');
+};
+document.addEventListener('click',async e=>{ if(e.target.classList.contains('act-rollback')){
+  const rev=e.target.dataset.rev;
+  if(!confirm2(`回滚到策略版本 #${rev}？将生成新的不可变版本。`))return;
+  const {body}=await api('/api/policies/rollback',{method:'POST',body:{revision_no:Number(rev)}});
+  if(body?.ok){toast(`已回滚，新版本 #${body.data.new_revision_no}`,'ok',body.data.trace_id);load();}
+}});
+$('#close-versions').onclick=()=>$('#versions-panel').hidden=true;
+load();
+</script>
+{% endblock %}

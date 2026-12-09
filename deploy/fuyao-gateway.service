@@ -1,0 +1,41 @@
+[Unit]
+Description=Fuyao Gemini Gateway (MCP auth bridge + read-only tool governance)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fuyao
+Group=fuyao
+WorkingDirectory=/opt/fuyao-gateway
+Environment=FUYAO_GATEWAY_ENV=/etc/fuyao-gateway/gateway.env
+# Single worker is a hard requirement (in-memory policy/breaker state + one
+# SQLite writer). Never add --workers or run multiple copies on one DB.
+# This unit terminates TLS directly. A reverse proxy is optional; if used,
+# point it at this listener and restrict the backend to loopback/private network.
+ExecStart=/opt/fuyao-gateway/.venv/bin/python scripts/serve.py --host 0.0.0.0 --port 8443
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+# Least privilege: local disk + outbound HTTPS only; no shell, no extra caps.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+# The gateway must write its data dir and read config/TLS only.
+ReadWritePaths=/var/lib/fuyao-gateway
+ReadOnlyPaths=/etc/fuyao-gateway /opt/fuyao-gateway
+
+# Basic hardening limits
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}运行总览 · 扶摇网关{% endblock %}
+{% block content %}
+<div class="flex-between">
+  <div><h1>运行总览</h1><p class="page-desc">四个扶摇上游状态、24 小时调用与异常汇总。统计仅依赖 SQLite，无外部中间件。</p></div>
+  <div class="btnrow">
+    <span id="overall"></span>
+    <button class="btn ghost sm" id="btn-refresh">刷新</button>
+    <a class="btn sm" href="/admin/diagnostics">连接诊断</a>
+  </div>
+</div>
+
+<div id="disk-banner"></div>
+
+<div class="grid cols-4" id="kpis" style="margin-bottom:16px"></div>
+
+<div class="panel">
+  <h2>上游服务健康</h2>
+  <div class="scroll-x"><table id="up-table">
+    <thead><tr><th>服务</th><th>状态</th><th>最近探测</th><th>最近成功</th><th>延迟</th><th>24h 调用</th><th>失败率</th><th>P95 延迟</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+</div>
+
+<div class="panel">
+  <h2>站内告警</h2>
+  <div id="alerts"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='dashboard';
+async function load() {
+  const { body } = await api('/api/status');
+  if (!body?.ok) return;
+  const d = body.data;
+  $('#overall').innerHTML = d.published ? statusBadge(d.state || 'READY') : statusBadge('DEGRADED');
+  const ups = d.health.upstreams || [];
+  const calls = d.health.calls_24h || {};
+  $('#disk-banner').innerHTML = d.health.disk_low
+    ? '<div class="error-box" style="margin-bottom:12px">磁盘剩余空间低于阈值：已暂停配置写入（审计记录不受影响），请清理磁盘空间。</div>'
+    : '';
+  $('#kpis').innerHTML = [
+    ['上游 UP', ups.filter(u=>u.health_state==='UP').length + ' / ' + ups.length],
+    ['已批准工具', d.approved_tool_count],
+    ['OAuth 拒绝(24h)', d.health.denied_24h ?? 0],
+    ['开放告警', (d.alerts||[]).length],
+  ].map(([l,v]) => `<div class="card"><div class="label">${l}</div><div class="value">${v}</div></div>`).join('');
+  $('#up-table tbody').innerHTML = ups.map(u => {
+    const c = calls[u.id] || {calls:0,errors:0,avg_ms:0,p95_ms:null,failure_rate:0};
+    const pct = (c.failure_rate * 100).toFixed(1) + '%';
+    return `<tr>
+      <td><strong>${u.id}</strong></td>
+      <td>${statusBadge(u.health_state)}</td>
+      <td>${fmtTime(u.last_probe_at)}</td>
+      <td>${fmtTime(u.last_success_at)}</td>
+      <td>${u.last_latency_ms ?? '—'} ms</td>
+      <td>${c.calls}（失败 ${c.errors}）</td>
+      <td${c.failure_rate ? ' class="hint"' : ''}>${pct}</td>
+      <td>${c.p95_ms ?? '—'}${c.p95_ms == null ? '' : ' ms'}</td>
+      <td class="right"><a class="btn ghost sm" href="/admin/upstreams">管理</a></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="9" class="muted">尚未发现工具，请先在「上游连接」同步目录。</td></tr>';
+  $('#alerts').innerHTML = (d.alerts||[]).length
+    ? d.alerts.map(a => `<div class="check-row"><div class="check-name">${escapeHtml(a.summary)}<div class="hint">${fmtTime(a.created_at)}</div></div><span class="badge degraded">${a.severity}</span></div>`).join('')
+    : '<p class="muted">当前无开放告警。</p>';
+}
+$('#btn-refresh').addEventListener('click', load);
+load();
+</script>
+{% endblock %}

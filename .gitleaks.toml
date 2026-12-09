@@ -1,0 +1,7 @@
+title = "Fuyao Gemini Gateway secret scan configuration"
+
+[extend]
+useDefault = true
+
+# Test fixtures use inline `# gitleaks:allow` comments on their fake keys.
+# Do not add path-wide allowlists: every other file must remain fully scanned.

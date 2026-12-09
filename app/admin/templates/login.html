@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}管理员登录 · 扶摇网关{% endblock %}
+{% block content %}
+<div class="loginwrap">
+  <div class="panel">
+    <div class="brand"><span class="logo">扶摇 Gemini 网关</span></div>
+    <h1>管理员登录</h1>
+    <p class="page-desc">管理后台使用独立管理员口令，与 Google 授权账号相互隔离。</p>
+    {% if error %}<div class="error-box">{{ error }}</div>{% endif %}
+    <form method="post" action="/admin/login" autocomplete="off">
+      <label class="field">
+        <span class="lbl">管理员账号</span>
+        <input type="text" name="login_name" required autofocus placeholder="admin">
+      </label>
+      <label class="field">
+        <span class="lbl">管理员口令</span>
+        <input type="password" name="password" required placeholder="••••••••">
+      </label>
+      <button class="btn" style="width:100%" type="submit">登录</button>
+    </form>
+    <p class="hint">连续 5 次失败将锁定 15 分钟。锁定恢复只能在服务器本机执行 CLI。</p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}上游连接 · 扶摇网关{% endblock %}
+{% block content %}
+<div class="flex-between">
+  <div><h1>上游 MCP 服务</h1>
+  <p class="page-desc">固定四个扶摇官方域名（本地开发可指向 mock）。停用某服务后，其工具立即从 Gemini 的 tools/list 消失；单服务故障不影响其他服务。
+  官方文档：<a href="https://fuyao.aicubes.cn" target="_blank" rel="noopener">fuyao.aicubes.cn</a></p></div>
+  <button class="btn" id="btn-sync">刷新工具目录</button>
+</div>
+
+<div class="panel">
+  <div id="sync-result" class="hint" style="margin-bottom:10px"></div>
+  <div class="scroll-x"><table id="svc-table">
+    <thead><tr><th>服务</th><th>地址</th><th>启用</th><th>状态</th><th>发现/已批准</th><th>最近探测</th><th>延迟</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for s in servers %}
+      <tr data-service="{{ s.id }}">
+        <td><strong>{{ s.id }}</strong></td>
+        <td class="mono">{{ s.url }}</td>
+        <td class="enabled">{% if s.enabled %}<span class="tag readonly">已启用</span>{% else %}<span class="tag frozen">已停用</span>{% endif %}</td>
+        <td class="health">{{ s.health_state }}</td>
+        <td>{{ counts.get(s.id, 0) }} / {{ approved.get(s.id, 0) }}</td>
+        <td class="probe">{{ s.last_probe_at or '—' }}</td>
+        <td class="latency">{{ s.last_latency_ms if s.last_latency_ms is not none else '—' }} ms</td>
+        <td class="btnrow">
+          <button class="btn ghost sm act-probe">检测</button>
+          <button class="btn {{ 'warn' if s.enabled else '' }} sm act-toggle">{{ '停用' if s.enabled else '启用' }}</button>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='upstreams';
+function renderHealth(state, el){ el.innerHTML = statusBadge(state); }
+document.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button'); if (!btn) return;
+  const row = btn.closest('tr'); const sid = row?.dataset.service; if (!sid) return;
+  if (btn.classList.contains('act-probe')) {
+    btn.disabled = true;
+    const { body } = await api(`/api/upstreams/${sid}/probe`, { method: 'POST' });
+    const d = body?.data;
+    if (d) { row.querySelector('.health').innerHTML = statusBadge(d.status);
+      row.querySelector('.latency').textContent = (d.elapsed_ms ?? '—') + ' ms';
+      toast(`${sid} ${d.status === 'UP' ? '连通' : '不可达'}`, d.status==='UP'?'ok':'err'); }
+    btn.disabled = false; location.reload();
+  }
+  if (btn.classList.contains('act-toggle')) {
+    const enabling = btn.textContent.trim() === '启用';
+    if (!confirm2(enabling ? `确认启用 ${sid}？` : `确认停用 ${sid}？停用后其全部工具将立即从 Gemini 不可见。`)) return;
+    const { body } = await api(`/api/upstreams/${sid}/enabled`, { method:'POST', body:{ enabled: enabling }});
+    if (body?.ok) toast(`已${enabling?'启用':'停用'} ${sid}，受影响工具 ${body.data.affected_tools}`, 'ok', body.data.trace_id);
+    setTimeout(()=>location.reload(), 700);
+  }
+});
+$('#btn-sync').addEventListener('click', async () => {
+  if (!confirm2('从四个上游刷新工具目录？schema 变更的工具将被冻结待复审。')) return;
+  const btn = $('#btn-sync'); btn.disabled = true;
+  $('#sync-result').textContent = '正在逐上游 tools/list …';
+  const { body } = await api('/api/catalog/sync', { method:'POST', body:{} });
+  btn.disabled = false;
+  if (body?.ok) { const d=body.data;
+    const per = Object.entries(d.per_service || {}).map(([sid, r]) => r.error
+      ? `<span class="badge down">${sid} 错误</span>`
+      : `<span class="badge up">${sid} ${r.observed ?? 0} 工具</span>`).join(' ');
+    $('#sync-result').innerHTML =
+      `<span class="ok-box" style="display:inline-block">+新增 ${d.added} · ~schema变更 ${d.changed} · ✎说明变更 ${d.desc_changed ?? 0}（不冻结已批工具） · -移除 ${d.removed} · trace <code>${d.trace_id}</code><br><span style="margin-top:6px;display:inline-block">${per}</span></span>`;
+    setTimeout(()=>location.reload(), 4000);
+  } else toast(body?.error?.message || '同步失败', 'err');
+});
+// render badges
+$$('#svc-table tbody tr').forEach(r => renderHealth(r.querySelector('.health').textContent.trim(), r.querySelector('.health')));
+</script>
+{% endblock %}

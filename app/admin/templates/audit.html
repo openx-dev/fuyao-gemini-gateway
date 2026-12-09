@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}审计日志 · 扶摇网关{% endblock %}
+{% block content %}
+<h1>调用日志与审计追踪</h1>
+<p class="page-desc">按 trace_id 串联「Gemini 调用了哪个工具、为何失败、耗时如何」。不记录 API Key、Bearer、Cookie 与完整聊天内容，参数仅保留安全字段摘要。</p>
+
+<div class="panel">
+  <div class="toolbar">
+    <div class="grow"><input id="trace" placeholder="按 trace_id 精确查询…"></div>
+    <input id="tool" placeholder="工具公开名（如 meta_get_meta_tickers_search）" style="min-width:230px">
+    <input id="subject" placeholder="OAuth subject 哈希（前缀）" style="min-width:170px">
+    <select id="service"><option value="">全部服务</option>{% for s in services %}<option value="{{s}}">{{s}}</option>{% endfor %}</select>
+    <select id="outcome"><option value="">全部结果</option><option value="OK">成功</option><option value="ERROR">错误</option><option value="DENIED">拒绝</option></select>
+    <select id="event_type">
+      <option value="">全部事件</option>
+      <option value="TOOL_CALL">工具调用</option>
+      <option value="TOOLS_LIST">工具列表</option>
+      <option value="AUTH_SUBJECT_DENIED">授权拒绝</option>
+      <option value="CATALOG_SYNC">目录同步</option>
+      <option value="CONFIG_CHANGE">配置变更</option>
+      <option value="KEY_ROTATE">密钥轮换</option>
+      <option value="UPSTREAM_PROBE">上游探测</option>
+      <option value="AUDIT_EXPORT">审计导出</option>
+    </select>
+    <button class="btn ghost sm" id="btn-search">查询</button>
+    <button class="btn ghost sm" id="btn-export" title="按当前筛选条件导出脱敏 JSON（最多 10000 条）">脱敏导出</button>
+  </div>
+  <div class="scroll-x"><table id="audit-table">
+    <thead><tr><th>时间(UTC)</th><th>trace_id</th><th>事件</th><th>服务</th><th>账号哈希</th><th>结果</th><th>HTTP</th><th>上游码</th><th>上游 request_id</th><th>耗时</th><th>参数摘要</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <div class="pager"><span id="total"></span>
+    <select id="page-size"><option>20</option><option>50</option><option>100</option></select>
+    <button class="btn ghost sm" id="prev">上一页</button><span id="page"></span>
+    <button class="btn ghost sm" id="next">下一页</button></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='audit';
+let page=1;
+async function load(){
+  const ps=new URLSearchParams({page,page_size:$('#page-size').value,trace_id:$('#trace').value,
+    tool:$('#tool').value,subject:$('#subject').value,
+    service:$('#service').value,outcome:$('#outcome').value,event_type:$('#event_type').value});
+  const {body}=await api('/api/audit?'+ps);
+  if(!body?.ok)return; const d=body.data;
+  $('#total').textContent=`共 ${d.total} 条`; $('#page').textContent=`第 ${d.page} 页`;
+  const oc={OK:'up',DENIED:'degraded',ERROR:'down'};
+  $('#audit-table tbody').innerHTML=d.items.map(r=>`<tr>
+    <td class="mono">${fmtTime(r.created_at)}</td>
+    <td class="mono hint copy" onclick="copyText('${r.trace_id}',this)">${(r.trace_id||'').slice(0,18)}…</td>
+    <td>${r.event_type}</td><td>${r.service_id||'—'}</td>
+    <td class="mono hint${r.actor_hash?' copy':''}" ${r.actor_hash?`onclick="copyText('${r.actor_hash}',this);$('#subject').value='${r.actor_hash}';load();"` :''}>${r.actor_hash||'—'}</td>
+    <td><span class="badge ${oc[r.outcome]||'unknown'}"><span class="dot"></span>${r.outcome}</span></td>
+    <td>${r.http_status??'—'}</td><td>${r.upstream_code||'—'}</td>
+    <td class="mono hint">${r.upstream_request_id||'—'}</td>
+    <td>${r.elapsed_ms??'—'} ms</td>
+    <td class="mono hint">${escapeHtml((r.safe_args_digest||'').slice(0,60))}</td></tr>`).join('')
+    ||'<tr><td colspan="11" class="muted">暂无记录。</td></tr>';
+}
+$('#btn-search').onclick=()=>{page=1;load();};
+$('#btn-export').onclick=()=>{
+  const q=new URLSearchParams({trace_id:$('#trace').value,tool:$('#tool').value,
+    subject:$('#subject').value,service:$('#service').value,
+    outcome:$('#outcome').value,event_type:$('#event_type').value});
+  const a=document.createElement('a');
+  a.href='/admin/api/audit/export?'+q.toString();
+  a.download=''; document.body.appendChild(a); a.click(); a.remove();
+};
+$('#trace').addEventListener('keydown',e=>{if(e.key==='Enter'){page=1;load();}});
+$('#page-size').onchange=()=>{page=1;load();};
+$('#prev').onclick=()=>{if(page>1){page--;load();}}; $('#next').onclick=()=>{page++;load();};
+load();
+</script>
+{% endblock %}

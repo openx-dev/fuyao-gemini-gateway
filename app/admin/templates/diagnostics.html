@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}连接诊断 · 扶摇网关{% endblock %}
+{% block content %}
+<h1>Gemini MCP 兼容性预检</h1>
+<p class="page-desc">
+  按 Gemini 添加 Custom App 的真实链路逐段定位：<strong>① TLS 证书 → ② OAuth 元数据 → ③ DCR 动态注册 → ④ /authorize PKCE 回调 → ⑤ /mcp 401 鉴权门</strong>。
+  哪一段 FAIL 即对应证书错误、元数据不通、DCR 被拒、回调/PKCE 失败或工具调用鉴权失败。“本地 FastMCP 连通”不等于“Gemini 授权成功”，最终仍需 Web/Android 真机验收。
+</p>
+<div class="panel">
+  <div class="kv" style="margin-bottom:14px">
+    <dt>就绪状态</dt><dd>{{ ready.status }}（{{ "已发布" if ready.published else "未发布" }}）</dd>
+    <dt>缺失配置</dt><dd>{{ ready.missing_config|join(', ') if ready.missing_config else '无' }}</dd>
+  </div>
+  <button class="btn" id="btn-run">一键自检</button>
+  <span class="hint">每次检查生成独立 trace，可在审计日志中串联。</span>
+</div>
+<div class="panel">
+  <h2>检查项</h2>
+  <div id="checks"><p class="muted">点击「一键自检」开始。</p></div>
+</div>
+<div class="panel">
+  <h2>Mac 原生客户端</h2>
+  <p class="page-desc">Google 官方仅明确 Gemini 网页端与移动端（Android）支持 Custom Apps；Mac 原生 App 能力<strong>未获官方确认</strong>，标记为条件性验证，不做虚假兼容承诺。</p>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>document.body.dataset.page='diagnostics';
+$('#btn-run').addEventListener('click', async()=>{
+  const b=$('#btn-run'); b.disabled=true; $('#checks').innerHTML='<p class="muted">检查中…</p>';
+  const {body}=await api('/api/diagnostics');
+  b.disabled=false;
+  if(!body?.ok){toast('诊断失败','err');return;}
+  $('#checks').innerHTML=body.data.checks.map(c=>{
+    const cls={PASS:'up',SKIP:'unknown'}[c.result]||'down';
+    return `<div class="check-row"><div class="check-name"><strong>${c.check}</strong>
+      <div class="hint mono">${escapeHtml(typeof c.detail==='object'?JSON.stringify(c.detail):c.detail)}</div></div>
+      <span class="badge ${cls}"><span class="dot"></span>${c.result}</span></div>`;
+  }).join('') + `<div class="hint" style="margin-top:10px">诊断 trace：<code>${body.data.trace_id}</code></div>`;
+});
+</script>
+{% endblock %}

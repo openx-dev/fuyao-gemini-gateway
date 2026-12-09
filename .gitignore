@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local secrets & runtime data — never commit
+.env
+*.key
+*.key.bak
+data/
+!data/.gitkeep
+
+# Internal review artifacts — never commit
+docs/*.docx
+docs/superpowers/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

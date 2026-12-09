@@ -1,0 +1,13 @@
+Fuyao Gemini Gateway
+Copyright 2026 Fuyao Gemini Gateway contributors
+
+This product is an independent, self-hosted authentication bridge and read-only
+financial tool governance gateway. It is not an official product of 同花顺,
+扶摇, Google, or Gemini, and it is not endorsed by them.
+
+"同花顺", "扶摇", "Google", "Gemini", and related names, logos, and trademarks
+are the property of their respective owners. Use of upstream APIs is subject to
+the applicable upstream terms of service and API agreements. No upstream data,
+credential, client secret, or private key is included in this repository.
+
+Licensed under the Apache License, Version 2.0. See LICENSE.

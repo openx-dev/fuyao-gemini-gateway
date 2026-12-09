@@ -1,0 +1,54 @@
+[project]
+name = "fuyao-gemini-gateway"
+version = "1.0.0"
+description = "Self-hosted authentication bridge and read-only financial tool governance gateway between Gemini Custom Apps and Fuyao MCP"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "fastmcp==4.1.0",
+    "starlette",
+    "uvicorn",
+    "aiosqlite==0.22.1",
+    "jsonschema==4.26.0",
+    "cryptography",
+    "argon2-cffi",
+    "jinja2",
+    "pydantic>=2",
+    "pydantic-settings",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9",
+    "pytest-asyncio",
+    "ruff",
+    "bandit",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "t(id): acceptance test id from the PRD (e.g. T-005)",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501", "B008"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["admin/templates/*.html", "admin/static/*", "storage/migrations/*.sql"]
